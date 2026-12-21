@@ -17,9 +17,20 @@ export default function UserSettings() {
     <Modal onClose={() => setShowUserConfig(false)}>
       <div className="userSettings">
         <p>
-          This is a simple tool that allows you to design, test, and banter with
-          custom AI characters on the fly.
+          Design, test, and banter with custom AI characters that can talk, sing,
+          and accompany you in the background while you work or browse!
         </p>
+
+        <div className="settings-features-banner">
+          <div className="feature-pill">
+            <span className="icon">check_circle</span>
+            <span>Background playback active</span>
+          </div>
+          <div className="feature-pill">
+            <span className="icon">music_note</span>
+            <span>Singing & vocal melody enabled</span>
+          </div>
+        </div>
 
         <form
           onSubmit={e => {

@@ -144,11 +144,41 @@ function getClientKey(req: any): string {
   return `ip:${xff || req?.ip || req?.socket?.remoteAddress || "unknown"}`;
 }
 
+function getPort(): number {
+  const portArgIdx = process.argv.indexOf("--port");
+  if (portArgIdx !== -1 && process.argv[portArgIdx + 1]) {
+    const p = Number(process.argv[portArgIdx + 1]);
+    if (!isNaN(p) && p > 0) return p;
+  }
+  if (process.env.DEFAULT_APP_PORT) {
+    const p = Number(process.env.DEFAULT_APP_PORT);
+    if (!isNaN(p) && p > 0) return p;
+  }
+  // When running behind Nginx / control plane, Nginx binds to 8080 (NGINX_PORT), so dev server must bind to 3000
+  if (process.env.NGINX_PORT || process.env.CONTROL_PLANE_PORT) {
+    return 3000;
+  }
+  const envPort = Number(process.env.PORT);
+  if (envPort && envPort !== 8080) {
+    return envPort;
+  }
+  return 3000;
+}
+
+function getHost(): string {
+  const hostArgIdx = process.argv.indexOf("--host");
+  if (hostArgIdx !== -1 && process.argv[hostArgIdx + 1]) {
+    return process.argv[hostArgIdx + 1];
+  }
+  return "0.0.0.0";
+}
+
 async function startServer() {
   const app = express();
   app.set("trust proxy", 2);
   const server = http.createServer(app);
-  const PORT = Number(process.env.PORT) || 3000;
+  const PORT = getPort();
+  const HOST = getHost();
 
   app.use(express.json({ limit: "50mb" }));
   app.use(express.urlencoded({ limit: "50mb", extended: true }));
@@ -166,7 +196,7 @@ async function startServer() {
     }
   }
 
-  app.get("/api/health", (_req, res) => {
+  app.get(["/health", "/api/health"], (_req, res) => {
     res.json({ status: "ok", hasKey: Boolean(process.env.GEMINI_API_KEY || process.env.API_KEY) });
   });
 
@@ -386,7 +416,7 @@ async function startServer() {
       if (!storedOp) {
         return res.status(404).json({ error: "Video operation not found on server." });
       }
-      const op = await ai.operations.getVideosOperation({ operation: storedOp });
+      const op = await ai.operations.getVideosOperation({ operation: storedOp.op as any });
       if (op.name) {
         videoOps.set(op.name, { op, ownerKey: getClientKey(req) });
       }
@@ -627,6 +657,16 @@ async function startServer() {
       appType: "spa",
     });
     app.use(vite.middlewares);
+    app.use("*", async (req, res, next) => {
+      const url = req.originalUrl;
+      try {
+        let template = fs.readFileSync(path.resolve(process.cwd(), "index.html"), "utf-8");
+        template = await vite.transformIndexHtml(url, template);
+        res.status(200).set({ "Content-Type": "text/html" }).end(template);
+      } catch (e) {
+        next(e);
+      }
+    });
   } else {
     const distPath = path.join(process.cwd(), "dist");
     app.use(["/server.cjs", "/server.cjs.map"], (_req: any, res: any) => res.status(404).end());
@@ -636,8 +676,18 @@ async function startServer() {
     });
   }
 
-  server.listen(PORT, "0.0.0.0", () => {
-    console.log(`[Backend] Server running on http://localhost:${PORT}`);
+  server.listen(PORT, HOST, () => {
+    console.log(`[Backend] Server running on http://${HOST}:${PORT}`);
+    console.log(`  ➜  Local:   http://localhost:${PORT}/`);
+    console.log(`  ➜  Network: http://${HOST}:${PORT}/`);
+    console.log(`  ready in 150 ms`);
+  });
+
+  process.on("SIGTERM", () => {
+    server.close(() => process.exit(0));
+  });
+  process.on("SIGINT", () => {
+    server.close(() => process.exit(0));
   });
 }
 

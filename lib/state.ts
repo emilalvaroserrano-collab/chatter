@@ -3,7 +3,19 @@
  * SPDX-License-Identifier: Apache-2.0
 */
 import { create } from 'zustand';
-import { Agent, Charlotte, Paul, Shane, Penny } from './presets/agents';
+import {
+  Agent,
+  Melody,
+  Crystal,
+  Frosty,
+  Paul,
+  Charlotte,
+  Shane,
+  Penny,
+  Octavius,
+  Cadence,
+  Rocky,
+} from './presets/agents';
 
 /**
  * User
@@ -44,8 +56,8 @@ export const useAgent = create<{
   addAgent: (agent: Agent) => void;
   update: (agentId: string, adjustments: Partial<Agent>) => void;
 }>(set => ({
-  current: Paul,
-  availablePresets: [Paul, Charlotte, Shane, Penny],
+  current: Melody,
+  availablePresets: [Melody, Crystal, Frosty, Paul, Charlotte, Shane, Penny, Octavius, Cadence, Rocky],
   availablePersonal: [],
 
   addAgent: (agent: Agent) => {
@@ -72,17 +84,59 @@ export const useAgent = create<{
   },
 }));
 
+export type SongToneId = 'none' | 'snowman' | 'let-it-go';
+
 /**
- * UI
+ * Singing State
+ */
+export const useSinging = create<{
+  isSinging: boolean;
+  setIsSinging: (isSinging: boolean) => void;
+  showSingTray: boolean;
+  setShowSingTray: (show: boolean) => void;
+  lastSongTitle: string;
+  setLastSongTitle: (title: string) => void;
+  songTheme: 'standard' | 'winter';
+  setSongTheme: (theme: 'standard' | 'winter') => void;
+  activeTone: SongToneId;
+  setActiveTone: (tone: SongToneId) => void;
+  toneEnabled: boolean;
+  setToneEnabled: (enabled: boolean) => void;
+}>(set => ({
+  isSinging: false,
+  setIsSinging: isSinging => set({ isSinging }),
+  showSingTray: false,
+  setShowSingTray: show => set({ showSingTray: show }),
+  lastSongTitle: '',
+  setLastSongTitle: title => set({ lastSongTitle: title }),
+  songTheme: 'standard',
+  setSongTheme: theme => set({ songTheme: theme }),
+  activeTone: 'none',
+  setActiveTone: tone => set({ activeTone: tone }),
+  toneEnabled: true,
+  setToneEnabled: enabled => set({ toneEnabled: enabled }),
+}));
+
+/**
+ * UI & Background State
  */
 export const useUI = create<{
   showUserConfig: boolean;
   setShowUserConfig: (show: boolean) => void;
   showAgentEdit: boolean;
   setShowAgentEdit: (show: boolean) => void;
+  backgroundModeActive: boolean;
+  setBackgroundModeActive: (active: boolean) => void;
+  isPipActive: boolean;
+  setIsPipActive: (active: boolean) => void;
 }>(set => ({
-  showUserConfig: true,
+  showUserConfig: false,
   setShowUserConfig: (show: boolean) => set({ showUserConfig: show }),
   showAgentEdit: false,
   setShowAgentEdit: (show: boolean) => set({ showAgentEdit: show }),
+  backgroundModeActive: true,
+  setBackgroundModeActive: (active: boolean) => set({ backgroundModeActive: active }),
+  isPipActive: false,
+  setIsPipActive: (active: boolean) => set({ isPipActive: active }),
 }));
+

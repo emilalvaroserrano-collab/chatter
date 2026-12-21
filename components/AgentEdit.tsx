@@ -52,7 +52,7 @@ export default function EditAgent() {
                     updateCurrentAgent({ personality: e.target.value })
                   }
                   rows={7}
-                  placeholder="How should I act? Whatʼs my purpose? How would you describe my personality?"
+                  placeholder="How should I act? Whatʼs my purpose? How do I sing or talk? (e.g. 'I am an acoustic singer-songwriter who sings heartwarming melodies on the spot...')"
                 />
               </label>
             </div>

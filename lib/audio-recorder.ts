@@ -91,6 +91,16 @@ export class AudioRecorder extends EventEmitter {
 
       this.source.connect(this.vuWorklet);
       this.recording = true;
+
+      // Ensure audio context remains active in background tabs
+      if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', () => {
+          if (this.recording && this.audioContext && this.audioContext.state === 'suspended') {
+            this.audioContext.resume().catch(() => {});
+          }
+        });
+      }
+
       resolve();
       this.starting = null;
     });

@@ -23,6 +23,59 @@ import {
   registeredWorklets,
 } from './audioworklet-registry';
 
+/**
+ * Worker-based timer to prevent browser background tab timer throttling
+ */
+class WorkerTimer {
+  private worker: Worker | null = null;
+  private callback: (() => void) | null = null;
+
+  constructor() {
+    try {
+      if (typeof window !== 'undefined' && window.Worker && window.Blob) {
+        const code = `
+          let timer = null;
+          self.onmessage = function(e) {
+            if (e.data === 'start') {
+              if (!timer) {
+                timer = setInterval(function() {
+                  self.postMessage('tick');
+                }, 40);
+              }
+            } else if (e.data === 'stop') {
+              if (timer) {
+                clearInterval(timer);
+                timer = null;
+              }
+            }
+          };
+        `;
+        const blob = new Blob([code], { type: 'application/javascript' });
+        this.worker = new Worker(URL.createObjectURL(blob));
+        this.worker.onmessage = () => {
+          if (this.callback) this.callback();
+        };
+      }
+    } catch (e) {
+      this.worker = null;
+    }
+  }
+
+  start(cb: () => void) {
+    this.callback = cb;
+    if (this.worker) {
+      this.worker.postMessage('start');
+    }
+  }
+
+  stop() {
+    this.callback = null;
+    if (this.worker) {
+      this.worker.postMessage('stop');
+    }
+  }
+}
+
 export class AudioStreamer {
   private sampleRate: number = 24000;
   private bufferSize: number = 7680;
@@ -32,12 +85,14 @@ export class AudioStreamer {
   // Indicates if the stream has finished playing, e.g., interrupted.
   private isStreamComplete: boolean = false;
   private checkInterval: number | null = null;
+  private workerTimer: WorkerTimer = new WorkerTimer();
   private scheduledTime: number = 0;
-  private initialBufferTime: number = 0.1; //0.1 // 100ms initial buffer
+  private initialBufferTime: number = 0.1; // 100ms initial buffer
   // Web Audio API nodes. source => gain => destination
   public gainNode: GainNode;
   public source: AudioBufferSourceNode;
   private endOfQueueAudioSource: AudioBufferSourceNode | null = null;
+  private keepAliveAudio: HTMLAudioElement | null = null;
 
   public onComplete = () => {};
 
@@ -46,6 +101,40 @@ export class AudioStreamer {
     this.source = this.context.createBufferSource();
     this.gainNode.connect(this.context.destination);
     this.addPCM16 = this.addPCM16.bind(this);
+
+    // Setup silent audio keepalive to prevent browser sleeping background audio
+    this.setupKeepAlive();
+
+    // Auto-resume if context state gets suspended in background
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (this.context.state === 'suspended') {
+          this.context.resume().catch(() => {});
+        }
+      });
+    }
+    this.context.onstatechange = () => {
+      if (this.isPlaying && this.context.state === 'suspended') {
+        this.context.resume().catch(() => {});
+      }
+    };
+  }
+
+  private setupKeepAlive() {
+    try {
+      if (typeof window !== 'undefined') {
+        // Silent WAV loop to register an active media session with browser
+        const a = new Audio();
+        a.src = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+        a.loop = true;
+        a.autoplay = true;
+        (a as any).playsInline = true;
+        a.volume = 0.001;
+        this.keepAliveAudio = a;
+      }
+    } catch (e) {
+      // Ignore keepalive setup error
+    }
   }
 
   async addWorklet<T extends (d: any) => void>(
@@ -122,8 +211,15 @@ export class AudioStreamer {
     // Start playing if not already playing.
     if (!this.isPlaying) {
       this.isPlaying = true;
+      // Try to play keepalive audio if needed
+      if (this.keepAliveAudio && this.keepAliveAudio.paused) {
+        this.keepAliveAudio.play().catch(() => {});
+      }
       // Initialize scheduledTime only when we start playing
       this.scheduledTime = this.context.currentTime + this.initialBufferTime;
+      this.scheduleNextBuffer();
+    } else {
+      // Promptly schedule whenever new chunks arrive
       this.scheduleNextBuffer();
     }
   }
@@ -139,7 +235,8 @@ export class AudioStreamer {
   }
 
   private scheduleNextBuffer() {
-    const SCHEDULE_AHEAD_TIME = 0.2;
+    // Generous schedule-ahead time (1.2s) ensures smooth playback in throttled background tabs
+    const SCHEDULE_AHEAD_TIME = 1.2;
 
     while (
       this.audioQueue.length > 0 &&
@@ -148,6 +245,13 @@ export class AudioStreamer {
       const audioData = this.audioQueue.shift()!;
       const audioBuffer = this.createAudioBuffer(audioData);
       const source = this.context.createBufferSource();
+
+      // Chain buffer end to schedule the next buffer on the audio thread
+      source.addEventListener('ended', () => {
+        if (this.isPlaying && this.audioQueue.length > 0) {
+          this.scheduleNextBuffer();
+        }
+      });
 
       if (this.audioQueue.length === 0) {
         if (this.endOfQueueAudioSource) {
@@ -193,17 +297,24 @@ export class AudioStreamer {
     if (this.audioQueue.length === 0) {
       if (this.isStreamComplete) {
         this.isPlaying = false;
+        this.workerTimer.stop();
         if (this.checkInterval) {
           clearInterval(this.checkInterval);
           this.checkInterval = null;
         }
       } else {
+        // Use worker timer that is immune to background tab throttling
+        this.workerTimer.start(() => {
+          if (this.audioQueue.length > 0) {
+            this.scheduleNextBuffer();
+          }
+        });
         if (!this.checkInterval) {
           this.checkInterval = window.setInterval(() => {
             if (this.audioQueue.length > 0) {
               this.scheduleNextBuffer();
             }
-          }, 100) as unknown as number;
+          }, 80) as unknown as number;
         }
       }
     } else {
@@ -211,7 +322,7 @@ export class AudioStreamer {
         (this.scheduledTime - this.context.currentTime) * 1000;
       setTimeout(
         () => this.scheduleNextBuffer(),
-        Math.max(0, nextCheckTime - 50)
+        Math.max(0, nextCheckTime - 80)
       );
     }
   }
@@ -221,6 +332,7 @@ export class AudioStreamer {
     this.isStreamComplete = true;
     this.audioQueue = [];
     this.scheduledTime = this.context.currentTime;
+    this.workerTimer.stop();
 
     if (this.checkInterval) {
       clearInterval(this.checkInterval);
@@ -242,6 +354,9 @@ export class AudioStreamer {
   async resume() {
     if (this.context.state === 'suspended') {
       await this.context.resume();
+    }
+    if (this.keepAliveAudio && this.keepAliveAudio.paused) {
+      this.keepAliveAudio.play().catch(() => {});
     }
     this.isStreamComplete = false;
     this.scheduledTime = this.context.currentTime + this.initialBufferTime;
